@@ -100,7 +100,15 @@ def main() -> int:
 
     try:
         release = _request("GET", f"{API}/repos/{REPO}/releases/tags/{tag}", token)
-        print("已存在 Release，复用：", release.get("html_url"))
+        print("已存在 Release，同步正文：", release.get("html_url"))
+        release = _request(
+            "PATCH", f"{API}/repos/{REPO}/releases/{release['id']}", token,
+            data=json.dumps({
+                "name": f"{tag} 首个可用版本",
+                "body": BODY.format(csum=f"{checksum}  vision_checker_v3.exe"),
+            }).encode("utf-8"),
+            content_type="application/json",
+        )
     except SystemExit:
         payload = json.dumps({
             "tag_name": tag,
