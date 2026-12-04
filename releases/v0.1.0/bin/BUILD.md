@@ -8,7 +8,7 @@
 | 可执行文件 | `vision_checker_v3.exe` |
 | 文件大小 | 66.3 MB（69,559,982 字节） |
 | SHA256 | `c1143b9ef9939aacfbfbbfb8732332343c584dff4c2f9bf957ad346d23091d48` |
-| 操作手册 | `操作手册.pdf`（467 KB） |
+| 操作手册 | `操作手册.pdf`（456 KB，Release 资产名 `vision_checker_manual_zh.pdf`） |
 | 手册 SHA256 | `9578806c5a91b53c4eb4f09cb621ed8b27e822616b7746f67cd37e8d110a9967` |
 
 ## 下载地址
@@ -16,7 +16,8 @@
 exe 体积超过仓库合理范围，**不入 git**，通过 GitHub Release 分发：
 
 - 发布页：https://github.com/wainiyc/vision-checker/releases/tag/v0.1.0
-- 资产名：`vision_checker_v3.exe`
+- exe 资产：`vision_checker_v3.exe`
+- 手册资产：`vision_checker_manual_zh.pdf`（GitHub 资产名不支持中文，故用 ASCII 名）
 
 ## 构建命令
 
