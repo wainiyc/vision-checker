@@ -1,79 +1,124 @@
 # 交接文档 HANDOVER
 
 > 目标：任何接手者（或另一个 AI）读完本文即可继续开发，无需回溯历史对话。
-> 最后更新：2026-12-04 ｜ 当前版本：v0.1.0（开发中）
+> 最后更新：2026-12-05 ｜ 当前版本：v0.1.0（已可用）
 
 ---
 
 ## 1. 当前完成度
 
-| 阶段 | 状态 | 说明 |
+| 模块 | 状态 | 文件 |
 | --- | --- | --- |
-| 仓库与骨架 | ✅ 完成 | 目录结构、git、`.gitignore`、依赖清单、文档骨架 |
-| 数据归一化与加载 | ⬜ 未开始 | `src/vision_checker/normalize.py`、`io_loader.py` |
-| P0 / P1 / P3 校验 | ⬜ 未开始 | `validators/` |
-| 匹配引擎与冲突拦截 | ⬜ 未开始 | `matcher.py` |
-| P2 纵向对比 | ⬜ 未开始 | `validators/p2_longitudinal.py` |
-| 报告渲染（追加列 + 高亮） | ⬜ 未开始 | `report_writer.py` |
-| UI 与多线程 | ⬜ 未开始 | `ui/` |
-| 打包 exe | ⬜ 未开始 | `build/vision_checker.spec` |
-| 操作手册 | ⬜ 骨架 | `docs/操作手册.md` 待补截图 |
+| 工程骨架 / 版本控制 | ✅ | 仓库根目录 |
+| 表格读取与表头探测 | ✅ | `io_loader.py` |
+| 归一化与清洗 | ✅ | `normalize.py` |
+| P0 格式校验 | ✅ | `validators/p0_format.py` |
+| P1 逻辑校验 | ✅ | `validators/p1_logic.py` |
+| P3 批量雷同 | ✅ | `validators/p1_logic.py` |
+| 身份匹配与冲突拦截 | ✅ | `matcher.py` |
+| P2 纵向对比 | ✅ | `validators/p2_longitudinal.py` |
+| 报告渲染 | ✅ | `report_writer.py` |
+| 流水线编排 | ✅ | `pipeline.py` |
+| 界面与多线程 | ✅ | `ui/` |
+| 打包 exe | ✅ | `build/vision_checker.spec` |
+| 操作手册 PDF | ✅ | `dist/操作手册.pdf` |
+| 单元测试 | ✅ | `tests/`，57 项全通过 |
 
-**整体进度：约 5%（仅工程骨架）。**
+**整体进度：v0.1.0 全部交付项完成。**
 
 ## 2. 已实现功能
 
-无业务功能。当前仓库可 `git clone` 后按 README 建立虚拟环境，但 `vision_checker.py` 尚未创建，直接运行会报 `No such file`。
+**读取与归一化**
+
+- 表头探测：扫描前 10 行，按「姓名/视力/性别/球镜/学籍」关键词打分，阈值 4 分；失败抛 `LoadError` 不猜测
+- 列名识别：`config.classify_column()` 用关键词 + 左右眼标记，兼容「左眼视力」「OS」「右眼球镜S」「OD-CYL」等写法；自动排除「矫正视力」列
+- 日期：`datetime/date`、Excel 序列号（20000–80000）、`1990/1/2`、`1990-01-02`、`1990年1月2日`、`1990.1.2`、`19900102`、带时间后缀
+- 姓名：`pypinyin.lazy_pinyin` 全拼小写，去空格与括号备注
+- 数值：`Decimal` 精确解析，兼容全角数字、`+` 号、U+2212 减号、`−`、`度` 后缀
+
+**校验规则**
+
+| 级别 | 规则码 | 判定 |
+| --- | --- | --- |
+| P0 | VA-REQ / VA-NAN | 视力空 / 非数字 |
+| P0 | VA-RANGE | 不在 3.0–5.3 且 ≠ 9 |
+| P0 | VA-DEC | 小数位 > 1 |
+| P0 | REF-REQ / REF-NAN / REF-RANGE / REF-DEC | 球镜柱镜空、非数字、超 ±20、小数位 > 2 |
+| P0 | AXIS-REQ / AXIS-NAN / AXIS-INT / AXIS-RANGE | 轴位空、非数字、非整数、超出 0–180 |
+| P0 | OK-REQ / OK-VAL | OK镜空 / 非「是/否」 |
+| P1 | HM | S ≤ -6.00 且视力 ≥ 4.5 |
+| P1 | HH | S ≥ +3.00 且视力 ≥ 4.8 |
+| P1 | LOWVA | 视力 ≤ 4.0 且 \|S\|、\|C\| ≤ 0.50 |
+| P1 | AXIS | C=0 且 A≠0，或 \|C\|≥0.50 且 A=0 |
+| P3 | COPY | 连续 ≥5 行双眼 S/C/A 六值相同 |
+| P2 | DROP | 视力下降 ≥ 0.4 |
+| P2 | MYOPIA | 球镜增加 ≥ 1.50D |
+| P2 | ASTIG | \|C\| 增加 ≥ 1.00D |
+| P2 | REVERSE | 上期 S ≤ -3.00，本期 S > -0.50，且本期非 OK镜 |
+
+**匹配**
+
+- 第一级：学籍号（归一化去空格转大写），两侧唯一则锁定
+- 第二级：姓名拼音 + 性别 + 生日，仅处理第一级未匹配且未冲突的行
+- 任一表内同键 ≥2 行 → 冲突组，双方全部排除对比，写入提示
+- 单向缺失 → 提示文案，不参与对比
+
+**报告**
+
+- `shutil.copy2` 复制原文件 → `openpyxl.load_workbook` → 追加 4 列 → 上色 → 另存
+- 追加列起点 = `max(ws.max_column, 已映射列最大号) + 1`
+- 上色顺序：先黄后红，保证同一单元格 P0 优先
+- 文件名 `【检测报告】_<原名>_<YYYYMMDD>.xlsx`，重名自动加 `(2)`
 
 ## 3. 架构与文件结构
 
 ```
-vision-checker/
-├─ vision_checker.py              # 入口：QApplication + MainWindow（待创建）
-├─ requirements.txt               # 运行依赖
-├─ requirements-dev.txt           # 构建/测试依赖
-├─ src/vision_checker/
-│   ├─ config.py                  # 阈值常量、列名别名表、错误等级枚举（待创建）
-│   ├─ io_loader.py               # 读表、表头定位、异常兜底（待创建）
-│   ├─ normalize.py               # 姓名/日期/性别/NFKC 归一化（待创建）
-│   ├─ matcher.py                 # 匹配键生成、一对一匹配、冲突检测（待创建）
-│   ├─ validators/
-│   │   ├─ p0_format.py           # 格式红线（待创建）
-│   │   ├─ p1_logic.py            # 逻辑矛盾 + 批量雷同（待创建）
-│   │   └─ p2_longitudinal.py     # 跨学期趋势（待创建）
-│   ├─ report_writer.py           # openpyxl 追加列 + 条件高亮（待创建）
-│   └─ ui/
-│       ├─ main_window.py         # 无边框主窗口、双卡片、开关（待创建）
-│       ├─ widgets.py             # 圆角卡片、Toggle、渐变按钮（待创建）
-│       ├─ worker.py              # QThread 工作线程 + 信号（待创建）
-│       └─ style.qss              # 蓝绿渐变主题（待创建）
-├─ docs/                          # 本文档 + DEV_GUIDE + 操作手册
-├─ releases/vX.Y.Z/{source,bin}/  # 版本快照
-├─ tests/                         # pytest + fixtures（合成数据）
-└─ build/vision_checker.spec      # PyInstaller 配置（待创建）
+vision_checker.py                 入口：QApplication + MainWindow
+requirements.txt / requirements-dev.txt
+src/visioncheck/
+├─ config.py                      阈值、字段常量、列名识别、Issue/LoadedTable
+├─ normalize.py                   归一化工具（纯函数，无异常抛出）
+├─ io_loader.py                   openpyxl 读表 + 表头探测 + LoadError
+├─ matcher.py                     匹配引擎 + 冲突组
+├─ pipeline.py                    run_check() 编排全流程，UI 与 CLI 共用
+├─ report_writer.py               write_report / summarize / build_output_path
+├─ validators/
+│  ├─ p0_format.py
+│  ├─ p1_logic.py                 含 check_batch
+│  └─ p2_longitudinal.py
+└─ ui/
+   ├─ main_window.py              主窗口、无边框、遮罩管理
+   ├─ widgets.py                  TitleBar / ToggleSwitch / FileCard / ResultOverlay / MessageOverlay
+   ├─ worker.py                   CheckWorker(QThread)
+   └─ style.py                    全部 QSS（内嵌字符串，打包无需外部资源）
+docs/  HANDOVER.md  DEV_GUIDE.md  操作手册.md  images/
+releases/v0.1.0/{source,bin}/
+tests/ conftest.py  make_fixtures.py  test_*.py  fixtures/
+build/ vision_checker.spec
+scripts/ preview.py  smoke_ui.py  md2pdf.py
 ```
 
-**分层原则**：UI 层只依赖 `worker` 暴露的信号；`worker` 编排 `io_loader → normalize → validators → matcher → p2 → report_writer`；校验函数全部是**纯函数**（输入 DataFrame / 记录，输出 issue 列表），便于单元测试，不依赖 Qt。
+**依赖方向**：`ui → pipeline → (io_loader, validators, matcher, report_writer) → config/normalize`。校验器全部是纯函数，不依赖 Qt，可单独测试。
 
 ## 4. 关键技术决策
 
 | # | 决策 | 理由 |
 | --- | --- | --- |
-| 1 | **源码模块化，交付物仍是单文件 exe** | PRD 的「单文件」指免安装形态。全套逻辑约 2000 行，塞进单个 `.py` 无法维护。`vision_checker.py` 作为唯一入口，PyInstaller `--onefile` 打包，用户体验不变 |
-| 2 | **P3 使用独立列** | PRD 5.1 明确要求 `P3_批量雷同` 列，而 4.3 把雷同归在 P1 级。落地为：判定归 P1 家族，**独立写 P3 列 + 黄色高亮**，统计面板把 P3 计入「造假检测」计数 |
-| 3 | **exe 走 GitHub Release** | PyQt6 onefile 约 40–60MB，接近 GitHub 单文件上限，且会让仓库迅速膨胀。`releases/*/bin/*.exe` 已被 `.gitignore` 屏蔽，目录内只放 `BUILD.md`（下载链接 + sha256 + 构建命令） |
-| 4 | **匹配键 = 姓名全拼 + 性别 + 生日** | 学籍号常缺失/格式不一，默认不用；UI 提供「学籍号优先匹配」开关，开启后学籍号命中优先于三元组 |
-| 5 | **匹配多重命中绝不取第一条** | 这是 PRD 的核心防错行诉求。命中 ≥2 条即整体排除该键，写入异常清单，不参与 P2 计算 |
-| 6 | **纵向对比不做「半年」折算** | 阈值（0.4 / 1.50D / 1.00D）本身就是半年口径。若两表实际间隔差异大（如隔一年），只提示不折算，避免引入错误假设 |
-| 7 | **操作手册先 Markdown 后转 PDF** | 避免 `reportlab` 内嵌中文字体的额外复杂度，手册可随版本用文本 diff 维护 |
-| 8 | **全流程离线** | 学生视力属敏感个人信息，程序无任何网络请求 |
+| 1 | 源码模块化，交付物单文件 exe | PRD 的「单文件」指免安装形态；2000 行塞一个 `.py` 无法维护 |
+| 2 | P3 独立列 | PRD 5.1 要求独立列，4.3 又归在 P1；落地为判定归 P1 家族、单独写 P3 列 |
+| 3 | exe 走 GitHub Release | PyQt6 onefile 约 40–60MB，接近 GitHub 单文件上限 |
+| 4 | 匹配优先级：学籍号 → 三元组 | 用户确认；UI 开关默认开启，关闭则退化为纯三元组 |
+| 5 | 多重命中绝不取第一条 | PRD 核心防错行诉求 |
+| 6 | P2 不做「半年」天数折算 | 阈值本身是半年口径，折算会引入错误假设 |
+| 7 | QSS 写在 `style.py` 字符串里 | 避免打包后资源路径问题，exe 无外部依赖 |
+| 8 | 读用 openpyxl 而非 pandas | 需要保留原表格式；pandas 写入会丢列宽、字体、合并 |
+| 9 | 全流程离线 | 学生视力属敏感个人信息 |
 
 ## 5. 依赖与运行环境
 
-- **开发**：Windows 10/11，Python 3.10+（推荐 3.11），见 `requirements-dev.txt`
-- **用户端**：Windows 10/11 x64，无需安装 Python，双击 exe
-- **运行依赖**：PyQt6、pandas、openpyxl、pypinyin、xlrd（读旧版 `.xls`）
-- **打包**：PyInstaller，`--onefile --windowed --noconsole`
+- 开发：Windows 10/11，Python 3.10+（实测 3.13.14）
+- 运行：PyQt6、pandas、openpyxl、pypinyin；构建额外需要 PyInstaller、pytest
+- 用户端：Windows x64，无需 Python，双击 exe
 
 ## 6. 构建 / 运行 / 测试命令
 
@@ -81,33 +126,62 @@ vision-checker/
 python -m venv .venv && .venv\Scripts\activate
 pip install -r requirements-dev.txt
 
-python vision_checker.py                    # 开发运行
-pytest -q                                   # 单元测试
-pyinstaller build/vision_checker.spec       # 打包，产物在 dist/
+python vision_checker.py                       # 开发运行
+python tests/make_fixtures.py                  # 重建合成测试数据
+pytest -q                                      # 单元测试（57 项）
+python scripts/preview.py                      # 界面截图到 preview/
+python scripts/smoke_ui.py                      # 界面端到端冒烟
+python -m PyInstaller build/vision_checker.spec --noconfirm --distpath dist --workpath build/temp
+python scripts/md2pdf.py docs/操作手册.md "dist/操作手册.pdf"
 ```
 
-## 7. 已知问题与待确认
+## 7. PRD 歧义的确认结果
 
-以下为 PRD 中的歧义或实现风险，**动手写代码前需与用户确认**：
+2026-12-04 与用户逐条确认，实现按此执行：
 
-1. **「裸眼视力低于 3.0 必须填 9」** —— 与「数值在 3.0–5.3 之间」自相矛盾。国家平台惯例是「无法测量记 9」。需确认：是「<3.0 一律记 9」还是「无法检测记 9、其余按实际值」？
-2. **批量雷同的「6 个屈光数据」** —— 指 S/C/A × 双眼（不含裸眼视力）。需确认是否也要求裸眼视力一致。
-3. **P1「排除 OK镜」的范围** —— 是整组 P1 规则都跳过 OK镜=是 的学生，还是仅跳过「高度近视矛盾」？
-4. **拼音匹配的同音风险** —— 「张伟 / 张玮」都会归一为 `zhangwei`，若性别生日相同会被判为匹配冲突。当前策略是保守拦截（列入异常、不对比），符合「宁可不报」原则，但会漏对比。是否接受？
-5. **表头行位置** —— 校医表格常有 1–3 行标题/说明。计划自动探测（在前 10 行中寻找含「姓名」「视力」等关键词的行），探测失败则报错而不是猜。
-6. **报告日期** —— 输出文件名中的日期取**运行当天**（非数据日期）。
+| # | 问题 | 结论 |
+| --- | --- | --- |
+| 1 | 填 9（无法检测）如何参与判定 | 9 为 P0 合法值；跳过 P1 与 P2 |
+| 2 | 批量雷同比哪些字段 | 仅双眼 S/C/A 六值 |
+| 3 | P1 排除 OK镜的范围 | 整组跳过 |
+| 4 | 同音不同字 | 优先学籍号，冲突时保守拦截 |
 
-## 8. 下一步建议
+实现中按默认值处理、无需再问的：
 
-1. 先确认上面 6 个歧义点（尤其第 1 条，直接影响 P0 判定）。
-2. 按 `config.py → io_loader → normalize → p0 → p1 → report_writer` 顺序推进，每步用合成 fixture 覆盖测试。
-3. 引擎跑通后再做 UI，UI 只做「调用 + 展示」，避免界面与逻辑耦合返工。
-4. v0.1.0 交付前用三类数据回归：正规数据（应零误报）、造假数据（应命中 P1/P3）、乱码/合并表头（应弹窗不崩溃）。
+- 表头探测失败直接报错，不猜测
+- `<3.0` 的实际数值判 P0，提示核实或改填 9
+- 报告日期取运行当天
+- 年级/学期下拉仅影响提示文案，不参与匹配键
 
-## 9. 版本索引
+## 8. 已知问题与待办
+
+**已知限制**
+
+1. **不支持 `.xls`**：openpyxl 无法读取旧格式，且转存会丢格式，故明确提示用户另存为 `.xlsx`
+2. **`.xlsm` 宏不保留**：报告另存为 `.xlsx`，原宏不带走（视力表通常无宏）
+3. **同音姓名**（张伟/张玮）在同性别同生日时会被判冲突并跳过对比，属保守策略
+4. **表头识别依赖关键词**：若某校表头既不含「姓名」也不含「视力」（如「学生」「双眼视力情况」），会提示格式解析失败
+5. **追加列位置**：按 `max_column + 1` 计算，若原表最右侧有大片空白格式列，新列会偏右
+6. **P2 不折算时间**：上期与本期若相隔一年，仍按半年阈值判定，可能出现漏报
+7. **exe 无数字签名**：首次运行可能触发 Windows SmartScreen 提示，需点「仍要运行」
+8. **onefile 启动慢**：首次启动需解压到临时目录，约 3–5 秒
+
+**待办 / 可迭代方向**
+
+- 参数配置界面（阈值可调，适配不同地区口径）
+- 年级下拉接入逻辑（如按年级段调整视力参考线）
+- 单独导出「仅异常清单」的 CSV
+- 报告内增加汇总工作表（各部门问题数、班级分布）
+- 支持批量处理整个文件夹
+
+## 9. 下一步建议
+
+1. 用 2–3 所学校的真实脱敏数据跑一遍，重点看 P1/P2 误报率，必要时微调 `config.py` 阈值
+2. 若误报集中在「批量雷同」（正常学生六值全 0 也是相同值），可考虑增加「六值不得全为 0」的排除条件
+3. 打包体积若需压缩，可移除 pandas（当前仅用于 DataFrame 容器，可改为 list[dict]）
+
+## 10. 版本索引
 
 | 版本 | 日期 | tag | 提交 | 源码 | 产物 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| v0.1.0 | 开发中 | - | - | `releases/v0.1.0/source/` | `releases/v0.1.0/bin/BUILD.md` | 首个可用版本 |
-
-> 基线提交：`chore: 初始化项目仓库并推送`
+| v0.1.0 | 2026-12-05 | `v0.1.0` | 见 CHANGELOG | `releases/v0.1.0/source/` | `releases/v0.1.0/bin/BUILD.md` | 首个可用版本 |

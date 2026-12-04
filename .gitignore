@@ -58,3 +58,7 @@ data/
 # ---------- 产物 exe 走 GitHub Release，不入 git ----------
 releases/*/bin/*.exe
 releases/*/bin/*.zip
+
+# ---------- 开发期临时产物 ----------
+preview/
+tests/fixtures/broken.xlsx
