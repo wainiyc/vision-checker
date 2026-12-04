@@ -28,6 +28,13 @@
 - 81 项 pytest 通过，新增密钥 7 项、数据库 4 项、仓储 7 项、xls 4 项、流水线入库 2 项
 - 界面端到端：登录 → 建校 → 导入上期 → 选 `.xls` 检测 → 结果弹窗，P2 命中 3 人
 
+### 源码与产物
+
+- 源码路径：`releases/v0.2.0/source/`
+- 产物：`releases/v0.2.0/bin/BUILD.md`（exe 托管于 GitHub Release）
+- tag：`v0.2.0`
+- 提交哈希：`efb9446`
+
 ### 数据位置
 
 - 数据库：`%APPDATA%\VisionChecker\vision.db`（SQLCipher 密文）
