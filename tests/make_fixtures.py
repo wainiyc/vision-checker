@@ -33,6 +33,35 @@ def _write(name: str, rows: list[list], title_rows: list[str] | None = None) -> 
     return path
 
 
+def _write_xls(name: str, rows: list[list], title_rows: list[str] | None = None) -> Path:
+    """生成 .xls 测试文件（日期写成真正的日期单元格，用于验证 xlrd 转换）。"""
+    import xlwt
+
+    wb = xlwt.Workbook(encoding="utf-8")
+    ws = wb.add_sheet("视力数据")
+    date_style = xlwt.easyxf(num_format_str="YYYY-MM-DD")
+    head_style = xlwt.easyxf("font: bold on, height 240")
+
+    titles = title_rows or []
+    for i, title in enumerate(titles):
+        ws.write(i, 0, title)
+
+    head_row = len(titles)
+    for c, header in enumerate(HEADERS):
+        ws.write(head_row, c, header, head_style)
+
+    for r, row in enumerate(rows, start=head_row + 1):
+        for c, value in enumerate(row):
+            if isinstance(value, dt.date):
+                ws.write(r, c, value, date_style)
+            else:
+                ws.write(r, c, value)
+
+    path = BASE / name
+    wb.save(str(path))
+    return path
+
+
 def build() -> None:
     BASE.mkdir(parents=True, exist_ok=True)
 
@@ -45,6 +74,7 @@ def build() -> None:
         ["S005", "钱七", "男", dt.date(2010, 5, 30), "七年级3班", 4.9, 4.8, 0.00, 0, 0, 0.00, 0, 0, "否"],
     ]
     _write("normal.xlsx", current)
+    _write_xls("normal.xls", current)
 
     # 2) 上学期（用于 P2）
     history = [

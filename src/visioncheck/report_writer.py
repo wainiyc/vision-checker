@@ -32,10 +32,11 @@ def build_output_path(src: str | Path, out_dir: str | Path | None = None,
     day = today or date.today()
     folder = Path(out_dir) if out_dir else src_path.parent
     stem = f"{REPORT_PREFIX}_{src_path.stem}_{day:%Y%m%d}"
-    candidate = folder / f"{stem}.xlsx"
+    suffix = ".xls" if src_path.suffix.lower() == ".xls" else ".xlsx"
+    candidate = folder / f"{stem}{suffix}"
     n = 2
     while candidate.exists():
-        candidate = folder / f"{stem}({n}).xlsx"
+        candidate = folder / f"{stem}({n}){suffix}"
         n += 1
     return candidate
 
@@ -43,6 +44,11 @@ def build_output_path(src: str | Path, out_dir: str | Path | None = None,
 def write_report(table: LoadedTable, issues: list[Issue], out_path: str | Path) -> Path:
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
+    if out.suffix.lower() == ".xls":
+        from .xls_writer import write_xls_report
+
+        return write_xls_report(table, issues, out)
+
     shutil.copy2(table.path, out)
 
     wb = load_workbook(out)

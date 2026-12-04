@@ -1,14 +1,13 @@
-"""主窗口：无边框、双卡片、渐变主按钮。"""
+"""检测主窗口：本期/上期选择、开关、检测与结果弹窗。"""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon
+import datetime as dt
+
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
-    QMainWindow,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -16,15 +15,14 @@ from PyQt6.QtWidgets import (
 )
 
 from ..config import APP_TITLE
-from .style import QSS
+from ..repository import Repository
+from .base_window import FramelessWindow
 from .widgets import (
     FileCard,
+    HistoryCard,
     MessageOverlay,
     ResultOverlay,
-    TitleBar,
     ToggleSwitch,
-    _shadow,
-    make_app_icon,
 )
 from .worker import CheckWorker
 
@@ -34,82 +32,70 @@ GRADES = [
 ]
 
 
-class MainWindow(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle(APP_TITLE)
-        self.setWindowIcon(make_app_icon())
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setMinimumSize(940, 660)
-        self.resize(1020, 664)
-        self.setStyleSheet(QSS)
+def default_term_label(today: dt.date | None = None) -> str:
+    d = today or dt.date.today()
+    y, m = d.year, d.month
+    if m >= 8:
+        return f"{y}-{y + 1} 上学期"
+    if m == 1:
+        return f"{y - 1}-{y} 上学期"
+    return f"{y - 1}-{y} 下学期"
 
+
+class MainWindow(FramelessWindow):
+    back_to_schools = pyqtSignal()
+
+    def __init__(self, repo: Repository, school_id: int, school_name: str):
+        super().__init__(
+            APP_TITLE, f"{school_name} · 数据已加密", width=1020, height=700
+        )
+        self.repo = repo
+        self.school_id = school_id
+        self.school_name = school_name
         self._worker: CheckWorker | None = None
         self._overlay: QWidget | None = None
+        self._terms: list[dict] = []
         self._build()
-        self._center()
+        self.reload_terms()
 
-    # ------------------------------------------------------------ 构建界面
+    # ------------------------------------------------------------ 界面
     def _build(self) -> None:
-        central = QWidget()
-        central.setObjectName("Outer")
-        self.setCentralWidget(central)
+        lay = self.body_layout
+        lay.setSpacing(12)
 
-        outer = QVBoxLayout(central)
-        outer.setContentsMargins(18, 18, 18, 18)
-        outer.setSpacing(0)
-        self._outer = outer
+        head = QHBoxLayout()
+        name = QLabel(self.school_name)
+        name.setObjectName("Hero")
+        head.addWidget(name)
+        head.addStretch(1)
+        back = QPushButton("← 返回学校列表")
+        back.setObjectName("Link")
+        back.setCursor(Qt.CursorShape.PointingHandCursor)
+        back.clicked.connect(self.back_to_schools.emit)
+        head.addWidget(back)
+        lay.addLayout(head)
 
-        root = QFrame()
-        root.setObjectName("Root")
-        _shadow(root, blur=36, dy=10, alpha=45)
-        outer.addWidget(root)
-        self._root = root
-
-        inner = QVBoxLayout(root)
-        inner.setContentsMargins(0, 0, 0, 0)
-        inner.setSpacing(0)
-
-        titlebar = TitleBar(APP_TITLE, "上报前的最后一道防线")
-        titlebar.minimize_requested.connect(self.showMinimized)
-        titlebar.maximize_requested.connect(self._toggle_max)
-        titlebar.close_requested.connect(self.close)
-        inner.addWidget(titlebar)
-
-        content = QWidget()
-        inner.addWidget(content, 1)
-        cl = QVBoxLayout(content)
-        cl.setContentsMargins(34, 4, 34, 22)
-        cl.setSpacing(14)
-
-        hero = QLabel("三步完成视力数据自查")
-        hero.setObjectName("Hero")
-        cl.addWidget(hero)
-
-        sub = QLabel("选择本期表格 → 按需选择上期表格 → 一键检测并生成整改报告")
+        sub = QLabel("选择本期表格 → 按需选择上期 → 一键检测并生成整改报告")
         sub.setObjectName("HeroSub")
-        cl.addWidget(sub)
+        lay.addWidget(sub)
 
         cards = QHBoxLayout()
         cards.setSpacing(16)
         self.cur_card = FileCard("本期数据", required=True, hint="选择本学期视力检查表")
-        self.hist_card = FileCard(
-            "上期历史数据", required=False,
-            hint="留空则只执行当期 P0 / P1 / P3 检测，不做纵向对比",
-        )
+        self.hist_card = HistoryCard()
         cards.addWidget(self.cur_card, 1)
         cards.addWidget(self.hist_card, 1)
-        cl.addLayout(cards)
+        lay.addLayout(cards)
 
         self.grade_combo = QComboBox()
         self.grade_combo.addItems(GRADES)
         self.grade_combo.setCurrentIndex(6)
-        self.grade_combo.setFixedWidth(96)
+        self.grade_combo.setFixedWidth(88)
 
         self.term_combo = QComboBox()
-        self.term_combo.addItems(["上学期", "下学期"])
-        self.term_combo.setFixedWidth(92)
+        self.term_combo.setEditable(True)
+        self.term_combo.setFixedWidth(178)
+        self.term_combo.currentTextChanged.connect(lambda _: self._update_term_hint())
 
         grade_tip = QLabel("年级")
         grade_tip.setObjectName("FileHint")
@@ -122,7 +108,6 @@ class MainWindow(QMainWindow):
 
         cfg = QHBoxLayout()
         cfg.setSpacing(10)
-        cfg.setContentsMargins(2, 2, 2, 2)
         self.toggle = ToggleSwitch(checked=True)
         cfg.addWidget(self.toggle)
 
@@ -136,85 +121,76 @@ class MainWindow(QMainWindow):
         cfg_text.addWidget(cfg_hint)
         cfg.addLayout(cfg_text)
         cfg.addStretch(1)
-        cl.addLayout(cfg)
 
-        cl.addStretch(1)
+        self.term_hint = QLabel("")
+        self.term_hint.setObjectName("FileHint")
+        cfg.addWidget(self.term_hint)
+        lay.addLayout(cfg)
+
+        lay.addStretch(1)
 
         self.btn_start = QPushButton("开始检测")
         self.btn_start.setObjectName("Primary")
         self.btn_start.setFixedHeight(50)
         self.btn_start.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_start.clicked.connect(self._start)
-        cl.addWidget(self.btn_start)
+        lay.addWidget(self.btn_start)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setFixedHeight(10)
         self.progress.setTextVisible(False)
-        cl.addWidget(self.progress)
+        lay.addWidget(self.progress)
 
         self.status = QLabel("请选择本期数据文件后开始检测")
         self.status.setObjectName("Status")
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cl.addWidget(self.status)
+        lay.addWidget(self.status)
 
         self.cur_card.file_selected.connect(lambda _: self._on_file_changed())
         self.cur_card.cleared.connect(self._on_file_changed)
-        self.hist_card.file_selected.connect(lambda _: self._on_file_changed())
-        self.hist_card.cleared.connect(self._on_file_changed)
+        self.hist_card.changed.connect(self._on_file_changed)
 
-    def _center(self) -> None:
-        screen = self.screen()
-        if screen is None:
-            return
-        geo = self.frameGeometry()
-        geo.moveCenter(screen.availableGeometry().center())
-        self.move(geo.topLeft())
+    # ------------------------------------------------------------ 学期
+    def reload_terms(self) -> None:
+        self._terms = self.repo.list_terms(self.school_id)
+        current = self.term_combo.currentText().strip() or default_term_label()
 
-    # ------------------------------------------------------------ 窗口行为
-    def _toggle_max(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-            self._outer.setContentsMargins(18, 18, 18, 18)
-            self._root.setProperty("flat", False)
-            _shadow(self._root, blur=36, dy=10, alpha=45)
-        else:
-            self.showMaximized()
-            self._outer.setContentsMargins(0, 0, 0, 0)
-            self._root.setProperty("flat", True)
-            self._root.setGraphicsEffect(None)
-        self._root.style().unpolish(self._root)
-        self._root.style().polish(self._root)
-        self._root.update()
+        blocked = self.term_combo.blockSignals(True)
+        self.term_combo.clear()
+        for term in self._terms:
+            self.term_combo.addItem(term["label"])
+        self.term_combo.setCurrentText(current)
+        self.term_combo.blockSignals(blocked)
 
-    def resizeEvent(self, event):  # noqa: N802
-        super().resizeEvent(event)
-        if self._overlay is not None:
-            self._overlay.setGeometry(self.rect())
+        self.hist_card.set_terms(self._terms)
+        self._update_term_hint()
 
-    def closeEvent(self, event):  # noqa: N802
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.requestInterruption()
-            self._worker.wait(3000)
-        super().closeEvent(event)
+    def _update_term_hint(self) -> None:
+        label = self.term_combo.currentText().strip()
+        exists = any(t["label"] == label for t in self._terms)
+        self.term_hint.setText("该学期已有数据，检测将覆盖旧记录" if exists else "")
 
     # ------------------------------------------------------------ 事件
     def _on_file_changed(self) -> None:
         parts = []
         if self.cur_card.path:
             parts.append("本期已就绪")
-        if self.hist_card.path:
+        term_id, hist_path = self.hist_card.current()
+        if term_id or hist_path:
             parts.append("上期已就绪")
         self.status.setText(" · ".join(parts) if parts else "请选择本期数据文件后开始检测")
 
     def _set_busy(self, busy: bool) -> None:
         self.btn_start.setEnabled(not busy)
         self.btn_start.setText("正在检测…" if busy else "开始检测")
-        for card in (self.cur_card, self.hist_card):
-            card.pick_btn.setEnabled(not busy)
-            card.clear_btn.setEnabled(not busy)
+        self.cur_card.pick_btn.setEnabled(not busy)
+        self.cur_card.clear_btn.setEnabled(not busy)
         self.toggle.setEnabled(not busy)
+        self.term_combo.setEnabled(not busy)
+        self.grade_combo.setEnabled(not busy)
+        self.hist_card.combo.setEnabled(not busy)
 
     def _start(self) -> None:
         if self._worker is not None and self._worker.isRunning():
@@ -230,16 +206,40 @@ class MainWindow(QMainWindow):
             )
             return
 
+        term_label = self.term_combo.currentText().strip()
+        if not term_label:
+            self._show_overlay(
+                MessageOverlay(
+                    self, "请填写学期", "请选择或输入当前学期，例如「2026-2027 上学期」。"
+                )
+            )
+            return
+
+        history_term_id, history_path = self.hist_card.current()
+        kind = (self.hist_card.combo.currentData() or {}).get("kind")
+        if kind == "file" and not history_path:
+            self._show_overlay(
+                MessageOverlay(
+                    self, "上期文件未选择",
+                    "请在「上期历史数据」里选择一个文件，或改为不使用上期数据。",
+                )
+            )
+            return
+
         self._set_busy(True)
         self.progress.setValue(2)
         self.status.setText("正在准备…")
 
         self._worker = CheckWorker(
             self.cur_card.path,
-            self.hist_card.path,
+            history_path,
             self.toggle.isChecked(),
             None,
             self,
+            repo=self.repo,
+            school_id=self.school_id,
+            term_label=term_label,
+            history_term_id=history_term_id,
         )
         self._worker.progressed.connect(self._on_progress)
         self._worker.succeeded.connect(self._on_success)
@@ -253,6 +253,7 @@ class MainWindow(QMainWindow):
     def _on_success(self, outcome) -> None:
         self._set_busy(False)
         self.progress.setValue(100)
+        self.reload_terms()
         self.status.setText(f"检测完成 · 报告：{outcome.report_path.name}")
         self._show_overlay(ResultOverlay(self, outcome, self))
 
@@ -260,9 +261,7 @@ class MainWindow(QMainWindow):
         self._set_busy(False)
         self.progress.setValue(0)
         self.status.setText("检测未完成，请检查文件后重试")
-        self._show_overlay(
-            MessageOverlay(self, "无法继续检测", message)
-        )
+        self._show_overlay(MessageOverlay(self, "无法继续检测", message))
 
     # ------------------------------------------------------------ 遮罩
     def _show_overlay(self, overlay: QWidget) -> None:
@@ -277,5 +276,13 @@ class MainWindow(QMainWindow):
         overlay.raise_()
         overlay.setFocus()
 
-    def _clear_overlay(self) -> None:
-        self._overlay = None
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        if self._overlay is not None:
+            self._overlay.setGeometry(self.rect())
+
+    def closeEvent(self, event):  # noqa: N802
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.requestInterruption()
+            self._worker.wait(3000)
+        super().closeEvent(event)

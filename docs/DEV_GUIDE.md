@@ -1,151 +1,153 @@
 # 开发文档 DEV_GUIDE
 
 > 整体设计说明：需求映射、技术栈、模块划分、核心数据结构与流程、测试与部署。
-> 最后更新：2026-12-05 ｜ 对应 PRD：V3.0 ｜ 当前版本：v0.1.0
+> 最后更新：2026-12-05 ｜ 对应 PRD：V3.0 + 加密库扩展 ｜ 当前版本：v0.2.0
 
 ---
 
 ## 1. 需求映射
 
-| PRD 条目 | 落地模块 | 说明 |
+| 需求 | 落地模块 | 说明 |
 | --- | --- | --- |
-| 3.x 界面交互 | `ui/main_window.py`、`ui/widgets.py`、`ui/style.py` | 无边框窗口、双卡片、Toggle、渐变按钮、进度条、遮罩弹窗 |
-| 3.x 多线程 | `ui/worker.py` | `CheckWorker(QThread)`，progress / succeeded / failed 三信号 |
-| 4.1 归一化与清洗 | `normalize.py` | 拼音姓名、日期六格式+序列号、性别、NFKC、数值 Decimal |
-| 4.2 匹配与冲突 | `matcher.py` | 学籍号优先 → 三元组回落；多重命中拦截 |
-| 4.3 P0 | `validators/p0_format.py` | 9 条格式规则 |
-| 4.3 P1 / P3 | `validators/p1_logic.py` | 4 条矛盾规则 + 批量雷同 |
-| 4.3 P2 | `validators/p2_longitudinal.py` | 4 条趋势规则 |
-| 5.1 报告输出 | `report_writer.py` | 复制原表 + 追加 4 列 + 条件着色 |
-| 5.2 容错 | `io_loader.py`、`ui/main_window.py` | `LoadError` → 弹窗，不闪退 |
-| — | `pipeline.py` | 串联全流程，UI 与测试共用 |
+| 3.x 界面交互 | `ui/main_window.py`、`ui/widgets.py`、`ui/style.py` | 无边框、双卡片、Toggle、渐变按钮、进度条、遮罩弹窗 |
+| 3.x 多线程 | `ui/worker.py` | `CheckWorker(QThread)` |
+| 4.1 归一化 | `normalize.py` | 拼音姓名、日期六格式+序列号、性别、NFKC、Decimal |
+| 4.2 匹配与冲突 | `matcher.py` | 学籍号优先 → 三元组；多重命中拦截 |
+| 4.3 P0 / P1 / P3 | `validators/p0_format.py`、`p1_logic.py` | 9 条格式 + 4 条矛盾 + 批量雷同 |
+| 4.3 P2 | `validators/p2_longitudinal.py` | 4 条趋势 |
+| 5.1 报告 | `report_writer.py`、`xls_writer.py` | xlsx / xls 双通道 |
+| 5.2 容错 | `io_loader.py`、`ui/*` | `LoadError` → 弹窗 |
+| 加密数据库 | `db.py`、`security.py` | SQLCipher + 密钥包裹 |
+| 登录 / 恢复码 | `ui/login_window.py` | 首设密码、恢复码展示、重置 |
+| 多学校 | `ui/school_window.py`、`repository.py` | 增删查、清空、有数据禁删 |
+| 数据入库 | `repository.py`、`pipeline.py` | 学期导入、从库选上期 |
+| `.xls` 支持 | `io_loader.py`、`xls_writer.py` | xlrd 读、xlutils + xlwt 写 |
 
 ## 2. 技术栈
 
 | 层 | 选型 | 理由 |
 | --- | --- | --- |
-| GUI | PyQt6 + QSS | 无边框与自绘控件支持好，打包体积可控 |
-| 数据容器 | pandas | 仅作为 DataFrame 容器，不做 IO |
-| Excel 读写 | openpyxl | 保留原格式（列宽/字体/合并）是硬需求 |
-| 拼音 | pypinyin | `lazy_pinyin` 无声调全拼 |
-| 打包 | PyInstaller | onefile + windowed，PyQt6 官方 hook |
-| 测试 | pytest | 纯函数单测为主 |
-| PDF | Qt `QTextDocument + QPdfWriter` | 零额外依赖，中文渲染正常 |
+| GUI | PyQt6 + QSS | 无边框与自绘控件支持好 |
+| 数据容器 | pandas | 仅作 DataFrame 容器 |
+| Excel 读 | openpyxl（xlsx）/ xlrd（xls） | 分别对应两种格式 |
+| Excel 写 | openpyxl（xlsx）/ xlutils+xlwt（xls） | 都要保留原表格式 |
+| 数据库 | SQLCipher（`sqlcipher3`） | 整库加密，Windows 有预编译 wheel |
+| 密钥包裹 | 标准库 PBKDF2 + HMAC 流加密 | 零额外依赖，打包体积不变 |
+| 打包 | PyInstaller | onefile + windowed |
+| PDF | Qt `QTextDocument + QPdfWriter` | 零依赖，中文正常 |
 
-> **关键约束**：读表用 openpyxl 直接读单元格（`data_only=True`），写报告用「复制文件 + 重新打开副本」的方式，绝不用 `df.to_excel`，否则原表格式全丢。
-
-## 3. 模块划分与职责
+## 3. 模块划分
 
 | 模块 | 职责 | 主要接口 |
 | --- | --- | --- |
-| `config.py` | 阈值、字段常量、列名识别、`Issue`/`LoadedTable` | `classify_column`、`map_columns` |
-| `normalize.py` | 字段标准化，全部返回 `None` 而非抛错 | `name_key`、`normalize_date`、`normalize_gender`、`to_decimal`、`decimal_places` |
-| `io_loader.py` | 打开工作簿、探测表头、构造 DataFrame | `load_table` → `LoadedTable`、`quick_row_count` |
-| `matcher.py` | 匹配键生成、一对一匹配、冲突组 | `match_tables` → `MatchResult` |
-| `pipeline.py` | 编排：读表→P0→P1→P3→匹配→P2→写报告 | `run_check` → `CheckOutcome` |
-| `report_writer.py` | 复制、追加列、着色、命名 | `write_report`、`build_output_path`、`summarize` |
-| `ui/worker.py` | 后台线程包装 `run_check` | `CheckWorker` |
-| `ui/main_window.py` | 窗口、事件、遮罩管理 | `MainWindow` |
-| `ui/widgets.py` | 自绘控件与弹窗 | `TitleBar`、`ToggleSwitch`、`FileCard`、`ResultOverlay`、`MessageOverlay` |
+| `config.py` | 阈值、字段、列名识别、`Issue`/`LoadedTable` | `classify_column`、`map_columns` |
+| `normalize.py` | 字段标准化，失败返回 `None` | `name_key`、`normalize_date`、`to_decimal` |
+| `security.py` | 密钥包裹与恢复码 | `Vault.create/unlock/unlock_with_recovery/change_password/reset_password/regenerate_recovery` |
+| `db.py` | SQLCipher 连接、schema、数据目录 | `Database`、`data_dir()`、`db_path()` |
+| `repository.py` | DAO | `add_school`、`import_term`、`load_term_table`、`clear_school_data`、`delete_school` |
+| `io_loader.py` | 统一读表 | `load_table` → `LoadedTable` |
+| `matcher.py` | 匹配与冲突 | `match_tables` → `MatchResult` |
+| `pipeline.py` | 编排 | `run_check(...)` → `CheckOutcome` |
+| `report_writer.py` | xlsx 报告 + 分流 | `write_report`、`build_output_path`、`summarize` |
+| `xls_writer.py` | xls 报告 | `write_xls_report` |
+| `ui/base_window.py` | 无边框窗口基类 | `FramelessWindow` |
+| `ui/login_window.py` | 登录 / 恢复码 / 改密 | `LoginWindow`、`RecoveryDialog`、`ChangePasswordDialog` |
+| `ui/school_window.py` | 学校管理 | `SchoolWindow`、`SchoolDialog`、`ConfirmByNameDialog` |
+| `ui/main_window.py` | 检测主窗 | `MainWindow`、`default_term_label` |
 
-## 4. 核心数据结构
+## 4. 数据库设计
 
-```python
-class Level(str, Enum):        # P0 / P1 / P2 / P3
-    ...
-
-@dataclass
-class Issue:
-    row: int                   # DataFrame 位置索引
-    level: Level
-    rule: str                  # 规则码，如 "P0-VA-RANGE"
-    message: str               # 中文提示，写入追加列
-    fields: tuple[str, ...]    # 需着色的标准字段名
-
-@dataclass
-class LoadedTable:
-    path: Path
-    sheet_name: str
-    header_row: int            # Excel 表头行号（1-based）
-    df: pd.DataFrame           # 列名为标准字段，索引 0..n-1
-    columns: dict[str, int]    # 标准字段 -> Excel 列号
-    excel_rows: list[int]      # df 索引 -> Excel 行号（跳过空行后仍准确）
-
-@dataclass
-class MatchResult:
-    pairs: list[tuple[int, int]]        # (本期索引, 上期索引)
-    conflicts: list[ConflictGroup]      # 多重命中，全部排除
-    only_current: list[int]
-    only_history: list[int]
-
-@dataclass
-class CheckOutcome:
-    table, issues, counts, report_path, match, notes, elapsed
+```sql
+schools(id, name UNIQUE COLLATE NOCASE, stage, note, created_at)
+terms(id, school_id→schools, label, source_file, imported_at, row_count, UNIQUE(school_id,label))
+students(id, school_id, sid, name, pinyin, gender, birth, identity_key, UNIQUE(school_id,identity_key))
+records(id, term_id, student_id, class_name,
+        va_l, va_r, s_l, c_l, a_l, s_r, c_r, a_r, ok_mirror, raw_json,
+        UNIQUE(term_id, student_id))
+reports(id, term_id, school_id, path, p0, p1, p2, p3, created_at)
+meta(key, value)   -- schema_version
 ```
 
-**标准字段**：`学籍号 / 姓名 / 性别 / 出生日期 / 年级班级 / 左眼裸眼视力 / 右眼裸眼视力 / 左眼球镜S / 左眼柱镜C / 左眼轴位A / 右眼球镜S / 右眼柱镜C / 右眼轴位A / OK镜`
+**identity_key 生成顺序**（`repository.build_identity_key`）
 
-## 5. 核心流程
+1. `id:<学籍号>` — 有学籍号
+2. `tri:<拼音>|<性别>|<生日>` — 三者齐全
+3. `name:<拼音>|<性别>|<生日>` — 仅有姓名
+4. `row:<行号>` — 兜底，不与他人合并
+
+**导入语义**：同校同学期 → 删除该学期旧 `records` 后重写；学生按 identity_key upsert，不产生重复学生。
+
+**类型处理**：视力/屈光以 REAL 存储（便于 P2 比较），`raw_json` 保留原始文本（"看不清"等），`ok_mirror` 存"是/否"。
+
+## 5. 密钥设计
 
 ```
-用户选文件
-  ↓  ui/worker.py: CheckWorker.run()
-load_table()          读 workbook → 探测表头 → DataFrame      progress 5→20
-  ↓
-p0_format.check_table()                                        progress 20→45
-  ↓
-p1_logic.check_table()                                         progress 45→60
-  ↓
-p1_logic.check_batch()                                         progress 60
-  ↓
-[有历史表] load_table(history) → match_tables() → p2.check_pair()  progress 68→84
-  ↓
-write_report()        复制 → 追加 4 列 → 着色 → 另存         progress 92
-  ↓
-succeeded.emit(outcome)  → UI 显示 ResultOverlay
+随机数据密钥 MK (64 hex)
+ ├── wrap(MK, 密码→PBKDF2(24万)→KEK)  ← vault.json.data_key_password
+ └── wrap(MK, 恢复码→PBKDF2(24万)→KEK) ← vault.json.recovery.wrap
+
+SQLCipher: PRAGMA key = MK
 ```
 
-异常路径：`LoadError` → `failed.emit(str)` → `MessageOverlay`；其他异常统一包装为「检测过程出错：…」，绝不静默退出。
+- 包裹：PBKDF2-HMAC-SHA256 派生 64 字节（32 加密 + 32 认证），HMAC-SHA256 计数流异或，`Encrypt-then-MAC` 校验
+- 改密码只重写第 1 份包裹；恢复码重设只重写第 1 份；重新生成恢复码只重写第 2 份
+- `vault.json` 与 `vision.db` 必须成对存在，缺一不可解锁
 
-## 6. 校验规则实现细节
+## 6. 核心流程
 
-**P0 判定顺序**（每字段）：空 → 非数字 → 特殊值（视力 9）→ 范围 → 小数位。视力 9 直接放行，不参与范围与小数位判断。
+```
+启动
+ ├─ vault.json 不存在 → 设置密码 → 生成恢复码（强制确认）→ 进入
+ └─ 存在 → 输入密码 → 解出 MK → Database(MK)
+        ↓
+   SchoolWindow（列表 / 新建 / 清空 / 删除）
+        ↓ 进入
+   MainWindow
+        ↓ CheckWorker(QThread)
+   load_table（xlsx 或 xls）
+        ↓
+   repo.import_term（写入本期学期）
+        ↓
+   P0 → P1 → P3
+        ↓
+   [上期：history_term_id 或文件] → match_tables → P2
+        ↓
+   write_report（xlsx 或 xls）→ repo.add_report
+        ↓
+   ResultOverlay
+```
 
-**小数位判定**：`decimal_places(Decimal("4.50")) == 1`，用 `Decimal.normalize().as_tuple().exponent`，避免浮点误差。
+## 7. 校验规则实现细节
 
-**P1 边界**：全部使用 `Decimal` 比较，`-6.00 <= S` 与 `VA >= 4.5` 为闭区间；OK镜=是 在函数入口直接 return；视力为 9 时 `va_ok=False`，跳过矛盾判断。
+**P0**：空 → 非数字 → 特殊值（视力 9 放行）→ 范围 → 小数位。小数位用 `Decimal.normalize().as_tuple().exponent` 判断。
 
-**P3 窗口**：把每行 6 个屈光值转成 `tuple[Decimal|None]`，逐段扫描连续相同值；六值全空的行不算雷同；`Decimal("2.0") == Decimal("2.00")` 且 hash 一致，天然兼容不同精度写法。
+**P1**：入口检查 OK镜=是 直接返回；视力为 9 时 `va_ok=False` 跳过矛盾判断；全部 Decimal 闭区间比较。
 
-**P2 方向**：全部按「变差」判定——视力取 `上期 - 本期 >= 0.4`；球镜取 `上期 - 本期 >= 1.50`（更负）；散光取 `|本期| - |上期| >= 1.00`。反转规则要求 `上期 <= -3.00 且 本期 > -0.50 且 OK镜 ≠ 是`。
+**P3**：六元组 `tuple[Decimal|None]` 连续扫描；全 None 不算雷同；`Decimal("2.0")==Decimal("2.00")` 天然兼容精度差异。
 
-## 7. 报告格式
+**P2**：视力 `上期-本期 ≥ 0.4`；球镜 `上期-本期 ≥ 1.50`；散光 `|本期|-|上期| ≥ 1.00`；反转要求上期 ≤ -3.00、本期 > -0.50、本期非 OK镜。
 
-- 文件名：`【检测报告】_<原文件名>_<YYYYMMDD>.xlsx`，同名自动追加 `(2)`
-- 追加列：`P0_格式错误 | P1_逻辑可疑 | P2_同比异常 | P3_批量雷同`，表头加粗 + 浅绿底 `FFE4F2EE`，列宽 46
-- 着色：P0 `FFF2CCCC`，P1/P2/P3 `FFFFF2CC`；先黄后红，保证 P0 优先
-- 多问题合并：同一行同级多条用「；」连接并去重
+## 8. 报告格式
 
-## 8. 测试与部署
+- 文件名：`【检测报告】_<原名>_<YYYYMMDD>.<源后缀>`
+- 追加列：`P0_格式错误 | P1_逻辑可疑 | P2_同比异常 | P3_批量雷同`
+- xlsx：表头浅绿底 `FFE4F2EE`；P0 `FFF2CCCC`，其余 `FFFFF2CC`；先黄后红保证 P0 优先
+- xls：表头 `light_green` 加粗边框；P0 `rose`，其余 `light_yellow`；列宽 46
+- 同一行同级多条用「；」连接并去重
 
-**测试现状**：57 项 pytest 全通过（`pytest -q`，约 1.3 秒）
+## 9. 测试与部署
+
+**81 项 pytest**
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `test_normalize.py` | 日期 12 种输入、姓名拼音、性别、OK镜、数值解析、小数位、NFKC |
-| `test_pipeline.py` | 合规表零误报、P2 三类规则、P3 雷同、P1 四类规则、多行标题、脏数据不崩、冲突拦截、学籍号优先、报告列与着色、`.xls` 拒绝 |
-
-**fixtures**（`tests/make_fixtures.py` 生成，全部合成数据）
-
-| 文件 | 用途 |
-| --- | --- |
-| `normal.xlsx` | 5 人合规，期望 P0/P1/P3 全 0 |
-| `history.xlsx` | 上期数据，含断崖下跌、近视暴涨、异常反转、转学各 1 例 |
-| `fake_batch.xlsx` | 连续 6 行屈光完全相同 |
-| `logic_error.xlsx` | 高度近视/远视、极差视力、轴位矛盾、OK镜豁免各 1 例 |
-| `messy_header.xlsx` | 前两行为标题与填报说明 |
-| `garbage.xlsx` | 视力「看不清」、屈光「-」、U+2212 减号 |
-| `conflict_current/history.xlsx` | 同名同生日 2 人，用于验证冲突拦截 |
+| `test_normalize.py` | 日期 12 种、拼音、性别、OK镜、数值、小数位 |
+| `test_security.py` | 包裹往返、创建/解锁、恢复码、改密、重置、重新生成 |
+| `test_db.py` | 建库写入重开、错密钥拒绝、文件头非明文、表结构 |
+| `test_repository.py` | 建校去重、导入、覆盖、禁删、清空、跨学期身份合并 |
+| `test_xls.py` | xls 读取、报告列结构、高亮、表头样式保留 |
+| `test_pipeline.py` | 合规零误报、P2 三类、P3、P1 四类、多行标题、脏数据、冲突 |
+| `test_pipeline_db.py` | 入库检测、从库取上期、无库模式 |
 
 **构建**
 
@@ -154,4 +156,8 @@ pyinstaller build/vision_checker.spec --noconfirm --distpath dist --workpath bui
 python scripts/md2pdf.py docs/操作手册.md "dist/操作手册.pdf"
 ```
 
-打包注意：入口脚本名 `vision_checker.py` 与业务包名必须不同（当前包名为 `visioncheck`），否则 PyInstaller 会把包解析成入口脚本自身，运行时报 `ModuleNotFoundError`。
+**打包三个坑**
+
+1. 入口脚本名必须与业务包名不同（`vision_checker.py` vs `visioncheck`）
+2. `hiddenimports` 必须包含 `sqlcipher3`、`sqlcipher3.dbapi2`、`xlwt`、`xlutils`、`xlutils.copy`、`xlrd`
+3. `.xls` 写入依赖 `xlutils.copy` 动态导入 `xlwt`，漏了会在运行时才报错

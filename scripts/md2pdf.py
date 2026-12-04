@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication
 
 CSS = """
 <style>
-  body { font-family: "Microsoft YaHei"; font-size: 10.5pt; color: #1f2d2b; line-height: 1.6; }
+  body { font-family: "Microsoft YaHei"; font-size: 10.5pt; color: #1f2d2b; line-height: 1.45; }
   h1 { font-size: 20pt; color: #14504a; margin-bottom: 4px; }
   h2 { font-size: 14pt; color: #17685e; margin-top: 18px; }
   h3 { font-size: 12pt; color: #1f5f55; }
@@ -91,7 +91,7 @@ def _markdown_to_html(md: str) -> str:
             close_table()
             m = re.match(r"!\[(.*?)\]\((.*?)\)", stripped)
             if m:
-                out.append(f'<p><img src="{m.group(2)}" width="880"></p>')
+                out.append(f'<p><img src="{m.group(2)}" width="740"></p>')
             continue
 
         if stripped.startswith("#"):

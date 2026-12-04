@@ -79,11 +79,13 @@ class TitleBar(QWidget):
     maximize_requested = pyqtSignal()
     close_requested = pyqtSignal()
 
-    def __init__(self, title: str, subtitle: str = "", parent=None):
+    def __init__(self, title: str, subtitle: str = "", parent=None,
+                 show_minimize: bool = True, show_maximize: bool = True):
         super().__init__(parent)
         self.setObjectName("TitleBar")
         self.setFixedHeight(58)
         self._press = None
+        self._maximizable = show_maximize
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(22, 0, 14, 0)
@@ -99,18 +101,21 @@ class TitleBar(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         name = QLabel(title)
         name.setObjectName("AppTitle")
-        sub = QLabel(subtitle)
-        sub.setObjectName("AppSub")
+        self.subtitle = QLabel(subtitle)
+        self.subtitle.setObjectName("AppSub")
         box.addWidget(name)
-        box.addWidget(sub)
+        box.addWidget(self.subtitle)
         lay.addLayout(box)
         lay.addStretch(1)
 
-        for text, obj, signal in (
-            ("–", "WinBtn", self.minimize_requested),
-            ("□", "WinBtn", self.maximize_requested),
-            ("✕", "WinClose", self.close_requested),
-        ):
+        buttons = []
+        if show_minimize:
+            buttons.append(("–", "WinBtn", self.minimize_requested))
+        if show_maximize:
+            buttons.append(("□", "WinBtn", self.maximize_requested))
+        buttons.append(("✕", "WinClose", self.close_requested))
+
+        for text, obj, signal in buttons:
             btn = QPushButton(text)
             btn.setObjectName(obj)
             btn.setFixedSize(34, 28)
@@ -139,7 +144,8 @@ class TitleBar(QWidget):
         self._press = None
 
     def mouseDoubleClickEvent(self, event):
-        self.maximize_requested.emit()
+        if self._maximizable:
+            self.maximize_requested.emit()
 
 
 # ------------------------------------------------------------------ 开关
@@ -258,6 +264,7 @@ class FileCard(QFrame):
         row.setSpacing(8)
         self.pick_btn = QPushButton("选择文件")
         self.pick_btn.setObjectName("Ghost")
+        self.pick_btn.setMinimumWidth(112)
         self.pick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pick_btn.clicked.connect(self._pick)
         row.addWidget(self.pick_btn)
@@ -312,6 +319,107 @@ class FileCard(QFrame):
 
     def set_error_hint(self, text: str) -> None:
         self.hint_label.setText(text)
+
+
+# ------------------------------------------------------------------ 上期数据卡片
+class HistoryCard(QFrame):
+    """上期数据来源：不使用 / 数据库中的学期 / 从文件选择。"""
+
+    changed = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Card")
+        self.setFixedHeight(222)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._file_path: str | None = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        title = QLabel("上期历史数据")
+        title.setObjectName("CardTitle")
+        head.addWidget(title)
+        badge = QLabel("可选")
+        badge.setObjectName("BadgeOptional")
+        head.addWidget(badge)
+        head.addStretch(1)
+        lay.addLayout(head)
+
+        self.combo = QComboBox()
+        self.combo.setFixedHeight(38)
+        self.combo.currentIndexChanged.connect(self._on_change)
+        lay.addWidget(self.combo)
+
+        self.info = QLabel("")
+        self.info.setObjectName("FileHint")
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+
+        lay.addStretch(1)
+
+        tip = QLabel("选择数据库中的学期可免去每次找文件")
+        tip.setObjectName("FileHint")
+        lay.addWidget(tip)
+
+        self.set_terms([])
+
+    # ------------------------------------------------------------ 数据
+    def set_terms(self, terms: list[dict]) -> None:
+        blocked = self.combo.blockSignals(True)
+        self.combo.clear()
+        self.combo.addItem("不使用上期数据", {"kind": "none"})
+        for term in terms:
+            self.combo.addItem(
+                f"数据库：{term['label']}（{term['row_count']} 行）",
+                {"kind": "db", "id": term["id"]},
+            )
+        self.combo.addItem("从文件选择…", {"kind": "file"})
+        self.combo.blockSignals(blocked)
+        self.combo.setCurrentIndex(0)
+        self._on_change()
+
+    def current(self) -> tuple[int | None, str | None]:
+        data = self.combo.currentData() or {"kind": "none"}
+        if data["kind"] == "db":
+            return int(data["id"]), None
+        if data["kind"] == "file" and self._file_path:
+            return None, self._file_path
+        return None, None
+
+    # ------------------------------------------------------------ 交互
+    def _on_change(self) -> None:
+        data = self.combo.currentData() or {"kind": "none"}
+        kind = data["kind"]
+
+        if kind == "none":
+            self._file_path = None
+            self.info.setText("留空则只执行当期 P0 / P1 / P3 检测，不做纵向对比")
+        elif kind == "db":
+            self.info.setText("上期数据来自加密数据库，无需再选文件")
+        elif kind == "file":
+            if not self._pick_file():
+                blocked = self.combo.blockSignals(True)
+                self.combo.setCurrentIndex(0)
+                self.combo.blockSignals(blocked)
+                self._file_path = None
+                self.info.setText("留空则只执行当期 P0 / P1 / P3 检测，不做纵向对比")
+                self.changed.emit()
+                return
+            self.info.setText(f"文件：{Path(self._file_path).name}")
+        self.changed.emit()
+
+    def _pick_file(self) -> bool:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择上期 Excel 文件", "", "Excel 文件 (*.xlsx *.xlsm *.xls)"
+        )
+        if not path:
+            return False
+        self._file_path = path
+        return True
 
 
 # ------------------------------------------------------------------ 统计标签
