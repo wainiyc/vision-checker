@@ -1,0 +1,5 @@
+# 构建与测试依赖（普通用户无需安装）
+-r requirements.txt
+pyinstaller>=6.3,<7
+pytest>=8.0,<9
+pytest-qt>=4.4,<5

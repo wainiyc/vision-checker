@@ -1,0 +1,60 @@
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.installed.cfg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------- 虚拟环境 ----------
+.venv/
+venv/
+env/
+ENV/
+
+# ---------- 构建 / 打包 ----------
+dist/
+build/*
+!build/*.spec
+!build/.gitkeep
+*.manifest
+
+# ---------- 敏感信息（严禁提交）----------
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+secrets.*
+token.*
+
+# ---------- 编辑器 / 工作区 ----------
+.workbuddy/
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 运行输出 ----------
+output/
+【检测报告】_*.xlsx
+~$*.xlsx
+*.log
+logs/
+
+# ---------- 真实学生数据（绝不入库）----------
+tests/fixtures/real/
+data/
+*.real.xlsx
+
+# ---------- 产物 exe 走 GitHub Release，不入 git ----------
+releases/*/bin/*.exe
+releases/*/bin/*.zip
