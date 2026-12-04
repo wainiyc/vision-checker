@@ -33,7 +33,7 @@
 - 源码路径：`releases/v0.1.0/source/`
 - 产物：`releases/v0.1.0/bin/BUILD.md`（exe 托管于 GitHub Release）
 - tag：`v0.1.0`
-- 提交哈希：见下方版本记录
+- 提交哈希：`95018292f8cf74a2d8d0006daaac81b4424613ea`
 
 ---
 

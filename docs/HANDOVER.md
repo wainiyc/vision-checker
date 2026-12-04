@@ -184,4 +184,4 @@ python scripts/md2pdf.py docs/操作手册.md "dist/操作手册.pdf"
 
 | 版本 | 日期 | tag | 提交 | 源码 | 产物 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| v0.1.0 | 2026-12-05 | `v0.1.0` | 见 CHANGELOG | `releases/v0.1.0/source/` | `releases/v0.1.0/bin/BUILD.md` | 首个可用版本 |
+| v0.1.0 | 2026-12-05 | `v0.1.0` | `9501829` | `releases/v0.1.0/source/` | `releases/v0.1.0/bin/BUILD.md` | 首个可用版本 |
