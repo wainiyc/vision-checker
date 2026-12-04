@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -85,9 +86,12 @@ def main() -> int:
         if not path.exists():
             raise SystemExit(f"缺少产物：{path}")
 
-    checksum = subprocess.run(
-        ["sha256sum", str(exe)], capture_output=True, text=True, check=True
-    ).stdout.split()[0]
+    # 注意：Windows 路径含反斜杠时 GNU sha256sum 会在行首加 "\" 转义，故直接用 hashlib
+    digest = hashlib.sha256()
+    with exe.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    checksum = digest.hexdigest()
     body = _release_body(tag, checksum)
 
     try:
